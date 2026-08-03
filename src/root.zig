@@ -34,6 +34,10 @@ pub const TargetPath = clip.TargetPath;
 pub const WeightTrack = clip.WeightTrack;
 pub const Slot = hierarchy.Slot;
 pub const no_parent = hierarchy.no_parent;
+// Exported because a loader has to refuse a hierarchy too large before it
+// narrows anything to Slot, and the limit belongs to the type rather than to
+// each loader's own copy of the derivation.
+pub const max_slots = hierarchy.max_slots;
 pub const NodeTemplate = node_animation.Template;
 pub const NodeAnimator = node_animation.Animator;
 pub const SkeletonTemplate = skeleton.Template;
