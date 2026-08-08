@@ -2,6 +2,7 @@ const bounds = @import("bounds.zig");
 const clip = @import("animation/clip.zig");
 const hierarchy = @import("animation/hierarchy.zig");
 const material = @import("material.zig");
+const morph_animation = @import("animation/morph.zig");
 const node_animation = @import("animation/node.zig");
 const sampler = @import("sampler.zig");
 const skeleton = @import("animation/skeleton.zig");
@@ -38,6 +39,8 @@ pub const no_parent = hierarchy.no_parent;
 // narrows anything to Slot, and the limit belongs to the type rather than to
 // each loader's own copy of the derivation.
 pub const max_slots = hierarchy.max_slots;
+pub const MorphTemplate = morph_animation.Template;
+pub const MorphAnimator = morph_animation.Animator;
 pub const NodeTemplate = node_animation.Template;
 pub const NodeAnimator = node_animation.Animator;
 pub const SkeletonTemplate = skeleton.Template;
