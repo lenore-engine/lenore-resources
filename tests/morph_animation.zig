@@ -37,7 +37,6 @@ fn weightClip(
             .width = width,
         } },
         .target_slot = 0,
-        .interpolation = .linear,
     };
     return res.Animation.init(allocator, channels, name);
 }
@@ -159,7 +158,7 @@ test "morph template: a clip with no weight channel is rejected" {
     const keys = try testing.allocator.alloc(res.Keyframe(@import("zmath").Vec), 1);
     keys[0] = .{ .time = 0.0, .value = .{ 0, 0, 0, 0 } };
     const channels = try testing.allocator.alloc(res.AnimationChannel, 1);
-    channels[0] = .{ .track = .{ .translation = keys }, .target_slot = 0, .interpolation = .linear };
+    channels[0] = .{ .track = .{ .translation = .{ .keys = keys } }, .target_slot = 0 };
 
     const clips = try testing.allocator.alloc(res.Animation, 1);
     clips[0] = try res.Animation.init(testing.allocator, channels, "slide");

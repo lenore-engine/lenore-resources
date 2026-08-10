@@ -243,3 +243,172 @@ test "composition applies scale, then rotation, then translation" {
     // translates to (10,2,0). Any other order gives a different point.
     try expectPoint(.{ 10, 2, 0 }, apply(matrix, .{ 1, 0, 0 }));
 }
+
+const Animator = res.SkeletonAnimator;
+
+// One clip that slides `target_slot` from the origin to x = 10 over two
+// seconds. The caller owns it and frees it with `freeClips`.
+fn slideClip(allocator: std.mem.Allocator, target_slot: u32) ![]res.Animation {
+    const keys = try allocator.alloc(res.Keyframe(zm.Vec), 2);
+    keys[0] = .{ .time = 0.0, .value = zm.f32x4(0, 0, 0, 0) };
+    keys[1] = .{ .time = 2.0, .value = zm.f32x4(10, 0, 0, 0) };
+
+    const channels = try allocator.alloc(res.AnimationChannel, 1);
+    channels[0] = .{
+        .track = .{ .translation = .{ .keys = keys } },
+        .target_slot = target_slot,
+    };
+
+    const clips = try allocator.alloc(res.Animation, 1);
+    clips[0] = try res.Animation.init(allocator, channels, "slide");
+    return clips;
+}
+
+fn freeClips(allocator: std.mem.Allocator, clips: []res.Animation) void {
+    for (clips) |*clip| clip.deinit(allocator);
+    allocator.free(clips);
+}
+
+test "an animator poses the bind skeleton before anything plays" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    var animator = try Animator.init(allocator, &template, &.{});
+    defer animator.deinit(allocator);
+
+    // The joint is bound to the child, one unit above a root standing at x = 1.
+    try testing.expectEqual(@as(?u16, null), animator.active_clip);
+    try expectPoint(.{ 1, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+
+    // An idle animator does no work and moves nothing.
+    animator.update(1.0);
+    try expectPoint(.{ 1, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+}
+
+test "playing a clip advances the joint by the elapsed delta" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    const clips = try slideClip(allocator, 0);
+    defer freeClips(allocator, clips);
+
+    var animator = try Animator.init(allocator, &template, clips);
+    defer animator.deinit(allocator);
+    try animator.play(0);
+
+    // Half a second of a two-second slide to x = 10 puts the root at 2.5, and
+    // the child rides it. Three unequal steps rather than one, so an animator
+    // that replaced its cursor instead of accumulating lands somewhere else.
+    animator.update(0.2);
+    animator.update(0.25);
+    animator.update(0.05);
+    try expectPoint(.{ 2.5, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+}
+
+test "the cursor wraps to the clip's span instead of growing" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    const clips = try slideClip(allocator, 0);
+    defer freeClips(allocator, clips);
+
+    var animator = try Animator.init(allocator, &template, clips);
+    defer animator.deinit(allocator);
+    try animator.play(0);
+
+    // Five and a half spans. The pose is the half-span one, and the accumulator
+    // is bounded rather than at 11 seconds.
+    animator.update(11.0);
+    try testing.expect(animator.elapsed < 2.0);
+    try expectPoint(.{ 5, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+}
+
+test "replaying restarts from the bind pose rather than from where it stopped" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    const clips = try slideClip(allocator, 0);
+    defer freeClips(allocator, clips);
+
+    var animator = try Animator.init(allocator, &template, clips);
+    defer animator.deinit(allocator);
+
+    try animator.play(0);
+    animator.update(1.0);
+    try expectPoint(.{ 5, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+
+    // Back to the bind pose, and the joint transforms say so before a single
+    // frame is sampled. A restart that only reset the cursor would leave the
+    // pose where the previous playback put it.
+    try animator.play(0);
+    try testing.expectEqual(@as(f32, 0), animator.elapsed);
+    try expectPoint(.{ 1, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+}
+
+test "stopping freezes the pose where it stands" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    const clips = try slideClip(allocator, 0);
+    defer freeClips(allocator, clips);
+
+    var animator = try Animator.init(allocator, &template, clips);
+    defer animator.deinit(allocator);
+
+    try animator.play(0);
+    animator.update(1.0);
+    animator.stop();
+    animator.update(0.5);
+    try expectPoint(.{ 5, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+}
+
+test "a clip index the skin does not have is refused" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    const clips = try slideClip(allocator, 0);
+    defer freeClips(allocator, clips);
+
+    var animator = try Animator.init(allocator, &template, clips);
+    defer animator.deinit(allocator);
+
+    // One clip exists, so index 1 is the first that does not.
+    try testing.expectError(error.NoSuchClip, animator.play(1));
+    try testing.expectEqual(@as(?u16, null), animator.active_clip);
+}
+
+test "a clip targeting a slot the skeleton lacks is refused at construction" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    // The skeleton has two slots, so slot 2 is the first out of range. Left
+    // unchecked, sampling this clip would fail on every frame it played.
+    const clips = try slideClip(allocator, 2);
+    defer freeClips(allocator, clips);
+
+    try testing.expectError(
+        error.ClipTargetOutOfRange,
+        Animator.init(allocator, &template, clips),
+    );
+
+    // And the last slot the skeleton does have is accepted, so the check is not
+    // refusing everything.
+    const inside = try slideClip(allocator, 1);
+    defer freeClips(allocator, inside);
+    var animator = try Animator.init(allocator, &template, inside);
+    animator.deinit(allocator);
+}

@@ -1,5 +1,12 @@
 pub const Filter = enum(u8) { nearest, linear };
-pub const MipmapMode = enum(u8) { nearest, linear };
+
+// How a sample moves between mip levels, including not moving at all. glTF 2.0
+// specification, 3.8.4.2: NEAREST and LINEAR sample the original image where the
+// four mipmap filters name a pre-minified one, so a minification filter asking
+// for no mipmapping is a state this type has to be able to hold. `none` is the
+// one member that is a level-of-detail clamp rather than a filtering mode.
+pub const MipmapMode = enum(u8) { none, nearest, linear };
+
 pub const AddressMode = enum(u8) { repeat, mirrored_repeat, clamp_to_edge };
 
 // A sampler identity, shared by asset import and rendering. It is a plain value

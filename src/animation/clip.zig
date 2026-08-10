@@ -3,13 +3,15 @@ const zm = @import("zmath");
 
 const Allocator = std.mem.Allocator;
 
+// How a track is sampled between its keys. It is the tag of `Blend` rather than
+// a field of its own: the spline needs data the other two modes do not, and a
+// mode kept beside that data is a mode that can disagree with it.
+//
+// Named all the same, so that the mapping from what a file declared to what
+// playback implements is an exhaustive switch and a fourth mode stops a build.
 pub const Interpolation = enum {
     linear,
     step,
-    // glTF 2.0 defines this as a Hermite spline with in and out tangents. The
-    // tangents are not carried here and the sampling below blends linearly
-    // instead, so a clip authored with it plays smoothly but not exactly as
-    // authored. Rejecting such an asset would be worse: the mode is common.
     cubicspline,
 };
 
@@ -24,12 +26,62 @@ pub fn Keyframe(comptime T: type) type {
     };
 }
 
+// The two tangents glTF 2.0 section C.5 pairs with one key: a_k the in-tangent
+// and b_k the out-tangent. Both are stated per second of the sampler's own
+// timeline, which is why the formula scales them by the segment's duration.
+pub fn Tangents(comptime T: type) type {
+    return struct {
+        in: T,
+        out: T,
+    };
+}
+
+// A track's keys and how they are sampled between.
+//
+// The tangents live in the mode that uses them, so a track sampled as a spline
+// cannot be missing them and a track sampled any other way cannot carry them
+// unread. What remains to check is their number, which `Animation.init` does
+// once.
+//
+// They are a second allocation rather than two more fields on `Keyframe`
+// because almost nothing uses them: across the Khronos sample corpus exactly one
+// asset is authored with CUBICSPLINE, on six channels, while thousands of
+// samplers are LINEAR. Inline tangents would double every animation in memory to
+// serve that one.
+pub fn TransformTrack(comptime T: type) type {
+    return struct {
+        keys: []Keyframe(T),
+        blend: Blend(T) = .linear,
+    };
+}
+
+pub fn Blend(comptime T: type) type {
+    return union(Interpolation) {
+        linear,
+        step,
+        // One entry per key, in key order.
+        cubicspline: []Tangents(T),
+    };
+}
+
 // Morph weights are per target and per keyframe, laid out with the target index
 // varying fastest: keyframe k's weights are values[k * width ..][0..width].
 pub const WeightTrack = struct {
     times: []f32,
     values: []f32,
     width: u32,
+    blend: WeightBlend = .linear,
+};
+
+// The same three modes over the flat layout weights are stored in. A second
+// declaration rather than `Blend(f32)`, because a weight key is `width` values
+// and its tangents are two runs of that width, not one value and one pair.
+pub const WeightBlend = union(Interpolation) {
+    linear,
+    step,
+    // Laid out like `values`, twice over per key: key k's in-tangents at
+    // [2 * k * width ..][0..width] and its out-tangents at the width after them.
+    cubicspline: []f32,
 };
 
 // A track carries exactly the data its path needs, so a channel cannot name one
@@ -37,18 +89,27 @@ pub const WeightTrack = struct {
 // the four a track is, because zmath declares Vec and Quat as the same type and
 // the payloads are therefore indistinguishable.
 pub const Track = union(TargetPath) {
-    translation: []Keyframe(zm.Vec),
-    rotation: []Keyframe(zm.Quat),
-    scale: []Keyframe(zm.Vec),
+    translation: TransformTrack(zm.Vec),
+    rotation: TransformTrack(zm.Quat),
+    scale: TransformTrack(zm.Vec),
     weights: WeightTrack,
 
     pub fn deinit(self: *Track, allocator: Allocator) void {
         switch (self.*) {
-            .translation, .scale => |keys| allocator.free(keys),
-            .rotation => |keys| allocator.free(keys),
+            inline .translation, .rotation, .scale => |track| {
+                allocator.free(track.keys);
+                switch (track.blend) {
+                    .cubicspline => |tangents| allocator.free(tangents),
+                    .linear, .step => {},
+                }
+            },
             .weights => |track| {
                 allocator.free(track.times);
                 allocator.free(track.values);
+                switch (track.blend) {
+                    .cubicspline => |tangents| allocator.free(tangents),
+                    .linear, .step => {},
+                }
             },
         }
         self.* = undefined;
@@ -62,9 +123,10 @@ pub const Track = union(TargetPath) {
 
     pub fn span(self: Track) ?Span {
         switch (self) {
-            inline .translation, .rotation, .scale => |keys| {
-                if (keys.len == 0) return null;
-                return .{ .first = keys[0].time, .last = keys[keys.len - 1].time };
+            inline .translation, .rotation, .scale => |track| {
+                if (track.keys.len == 0) return null;
+                const last = track.keys.len - 1;
+                return .{ .first = track.keys[0].time, .last = track.keys[last].time };
             },
             .weights => |track| {
                 if (track.times.len == 0) return null;
@@ -72,6 +134,35 @@ pub const Track = union(TargetPath) {
                 return .{ .first = track.times[0], .last = track.times[last] };
             },
         }
+    }
+
+    // Whether a spline track's tangents are numbered to match its keys: one
+    // pair per key, and for weights that pair per target as well. True for the
+    // two modes that carry none.
+    //
+    // Not an assertion. The counts come from an asset, and in the shipping
+    // build a wrong one is an out-of-bounds read rather than a panic, so it is
+    // answered once at construction and never again.
+    fn tangentsMatchKeys(self: Track) bool {
+        return switch (self) {
+            inline .translation, .rotation, .scale => |track| switch (track.blend) {
+                .cubicspline => |tangents| tangents.len == track.keys.len,
+                .linear, .step => true,
+            },
+            .weights => |track| switch (track.blend) {
+                .cubicspline => |tangents| tangents.len == track.times.len * track.width * 2,
+                .linear, .step => true,
+            },
+        };
+    }
+
+    // Which of the three modes the track is sampled by. The tag alone, for a
+    // caller that wants to report or compare it without taking the payload.
+    pub fn interpolation(self: Track) Interpolation {
+        return switch (self) {
+            inline .translation, .rotation, .scale => |track| std.meta.activeTag(track.blend),
+            .weights => |track| std.meta.activeTag(track.blend),
+        };
     }
 };
 
@@ -81,14 +172,18 @@ pub const Channel = struct {
     // belongs to that caller: a joint for a skeleton, a node for rigid
     // animation.
     target_slot: u32,
-    interpolation: Interpolation,
 
     pub fn deinit(self: *Channel, allocator: Allocator) void {
         self.track.deinit(allocator);
     }
 };
 
-pub const InitError = Allocator.Error;
+pub const InitError = Allocator.Error || error{
+    // A spline track's tangents are not numbered to match its keys. Refused
+    // here because sampling indexes the tangents by the same interval it found
+    // in the keys and carries no check of its own.
+    SplineTangentCountMismatch,
+};
 pub const SampleError = error{TargetArrayTooSmall};
 
 pub const Animation = struct {
@@ -117,6 +212,7 @@ pub const Animation = struct {
         var duration: f32 = 0.0;
         var slot_count: u64 = 0;
         for (channels) |*channel| {
+            if (!channel.track.tangentsMatchKeys()) return error.SplineTangentCountMismatch;
             if (channel.track.span()) |keyed| {
                 start_time = @min(start_time, keyed.first);
                 duration = @max(duration, keyed.last);
@@ -190,9 +286,9 @@ pub const Animation = struct {
         for (self.channels) |*channel| {
             const slot = channel.target_slot;
             switch (channel.track) {
-                .translation => |keys| translations[slot] = sampleKeys(.linear, keys, time, channel.interpolation),
-                .scale => |keys| scales[slot] = sampleKeys(.linear, keys, time, channel.interpolation),
-                .rotation => |keys| rotations[slot] = sampleKeys(.spherical, keys, time, channel.interpolation),
+                .translation => |track| translations[slot] = sampleKeys(.linear, track, time),
+                .scale => |track| scales[slot] = sampleKeys(.linear, track, time),
+                .rotation => |track| rotations[slot] = sampleKeys(.spherical, track, time),
                 // Morph weights are per object rather than per slot, so they
                 // are sampled by their own call.
                 .weights => {},
@@ -208,7 +304,7 @@ pub const Animation = struct {
             switch (channel.track) {
                 .weights => |track| {
                     if (track.width == 0 or track.times.len == 0) break;
-                    sampleWeightTrack(track, time, channel.interpolation, out);
+                    sampleWeightTrack(track, time, out);
                     return;
                 },
                 else => {},
@@ -244,12 +340,34 @@ fn findInterval(keys: []const Keyframe(zm.Vec), time: f32) struct { usize, usize
     return .{ left, right };
 }
 
+// glTF 2.0 section C.5, with `t` and `t_d` as section C.1 defines them: the
+// segment-normalized factor and the segment's duration. The tangents are per
+// second, so `duration` is what returns them to the normalized parameter.
+//
+// The value weights sum to one at every `t`, which is why a vector track whose
+// tangents carry a w of zero keeps the w its keys were built with.
+fn cubicSpline(
+    left: zm.Vec,
+    right: zm.Vec,
+    out_tangent: zm.Vec,
+    in_tangent: zm.Vec,
+    t: f32,
+    duration: f32,
+) zm.Vec {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return zm.f32x4s(2 * t3 - 3 * t2 + 1) * left +
+        zm.f32x4s(duration * (t3 - 2 * t2 + t)) * out_tangent +
+        zm.f32x4s(-2 * t3 + 3 * t2) * right +
+        zm.f32x4s(duration * (t3 - t2)) * in_tangent;
+}
+
 fn sampleKeys(
     comptime blending: Blending,
-    keys: []const Keyframe(zm.Vec),
+    track: TransformTrack(zm.Vec),
     time: f32,
-    interpolation: Interpolation,
 ) zm.Vec {
+    const keys = track.keys;
     if (keys.len == 0) return switch (blending) {
         .linear => zm.f32x4(0.0, 0.0, 0.0, 0.0),
         .spherical => zm.qidentity(),
@@ -262,22 +380,39 @@ fn sampleKeys(
     const interval = findInterval(keys, time);
     const left = keys[interval[0]];
     const right = keys[interval[1]];
-    if (interpolation == .step) return left.value;
 
-    const fraction = (time - left.time) / (right.time - left.time);
-    return switch (blending) {
-        .linear => zm.lerp(left.value, right.value, fraction),
-        .spherical => zm.slerp(left.value, right.value, fraction),
-    };
+    const duration = right.time - left.time;
+    const fraction = (time - left.time) / duration;
+    switch (track.blend) {
+        .step => return left.value,
+        .linear => return switch (blending) {
+            .linear => zm.lerp(left.value, right.value, fraction),
+            .spherical => zm.slerp(left.value, right.value, fraction),
+        },
+        .cubicspline => |tangents| {
+            // Indexed by the interval the keys gave, which is in range because
+            // `Animation.init` refused any other tangent count.
+            const value = cubicSpline(
+                left.value,
+                right.value,
+                tangents[interval[0]].out,
+                tangents[interval[1]].in,
+                fraction,
+                duration,
+            );
+            return switch (blending) {
+                .linear => value,
+                // Section C.5 requires the interpolated quaternion to be
+                // normalized before use. The spline leaves the unit sphere
+                // between keys, which the linear path's slerp never does.
+                .spherical => zm.normalize4(value),
+            };
+        },
+    }
 }
 
 // Weight tracks hold a handful of keys, so this scans rather than searching.
-fn sampleWeightTrack(
-    track: WeightTrack,
-    time: f32,
-    interpolation: Interpolation,
-    out: []f32,
-) void {
+fn sampleWeightTrack(track: WeightTrack, time: f32, out: []f32) void {
     const width = @min(@as(usize, track.width), out.len);
     const count = track.times.len;
 
@@ -293,16 +428,34 @@ fn sampleWeightTrack(
     var index: usize = 0;
     while (index + 1 < count and track.times[index + 1] <= time) : (index += 1) {}
     const span = track.times[index + 1] - track.times[index];
-    const fraction: f32 = if (interpolation == .step or span <= 0.0)
-        0.0
-    else
-        (time - track.times[index]) / span;
-
     const left = index * track.width;
     const right = (index + 1) * track.width;
-    for (0..width) |component| {
-        const from = track.values[left + component];
-        const to = track.values[right + component];
-        out[component] = from + (to - from) * fraction;
+
+    // A repeated timestamp has no interval to interpolate across, so the left
+    // key stands whatever the mode is.
+    const fraction: f32 = if (span > 0.0) (time - track.times[index]) / span else 0.0;
+
+    switch (track.blend) {
+        .step => @memcpy(out[0..width], track.values[left..][0..width]),
+        .linear => for (0..width) |component| {
+            const from = track.values[left + component];
+            const to = track.values[right + component];
+            out[component] = from + (to - from) * fraction;
+        },
+        .cubicspline => |tangents| {
+            // Section C.5 per weight. The tangents are indexed by the same key
+            // the values are, and their count was held to it by
+            // `Animation.init`.
+            const left_out = (2 * index + 1) * track.width;
+            const right_in = (2 * (index + 1)) * track.width;
+            const t2 = fraction * fraction;
+            const t3 = t2 * fraction;
+            for (0..width) |component| {
+                out[component] = (2 * t3 - 3 * t2 + 1) * track.values[left + component] +
+                    span * (t3 - 2 * t2 + fraction) * tangents[left_out + component] +
+                    (-2 * t3 + 3 * t2) * track.values[right + component] +
+                    span * (t3 - t2) * tangents[right_in + component];
+            }
+        },
     }
 }

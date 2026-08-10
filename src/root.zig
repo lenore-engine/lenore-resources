@@ -27,12 +27,18 @@ pub const MipmapMode = sampler.MipmapMode;
 pub const AddressMode = sampler.AddressMode;
 
 pub const Animation = clip.Animation;
+pub const AnimationInitError = clip.InitError;
+pub const AnimationSampleError = clip.SampleError;
 pub const AnimationChannel = clip.Channel;
 pub const AnimationTrack = clip.Track;
 pub const Keyframe = clip.Keyframe;
+pub const Tangents = clip.Tangents;
+pub const TransformTrack = clip.TransformTrack;
+pub const Blend = clip.Blend;
 pub const Interpolation = clip.Interpolation;
 pub const TargetPath = clip.TargetPath;
 pub const WeightTrack = clip.WeightTrack;
+pub const WeightBlend = clip.WeightBlend;
 pub const Slot = hierarchy.Slot;
 pub const no_parent = hierarchy.no_parent;
 // Exported because a loader has to refuse a hierarchy too large before it
@@ -45,4 +51,7 @@ pub const NodeTemplate = node_animation.Template;
 pub const NodeAnimator = node_animation.Animator;
 pub const SkeletonTemplate = skeleton.Template;
 pub const SkeletonPose = skeleton.Pose;
+pub const SkeletonAnimator = skeleton.Animator;
+pub const SkeletonAnimatorInitError = skeleton.AnimatorInitError;
+pub const SkeletonPlayError = skeleton.PlayError;
 pub const composeTransform = trs.composeTransform;

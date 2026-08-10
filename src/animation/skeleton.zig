@@ -1,9 +1,11 @@
 const std = @import("std");
 const zm = @import("zmath");
+const clip_module = @import("clip.zig");
 const hierarchy = @import("hierarchy.zig");
 const composeTransform = @import("../trs.zig").composeTransform;
 
 const Allocator = std.mem.Allocator;
+const Animation = clip_module.Animation;
 
 // Two index spaces meet here and are not interchangeable.
 //
@@ -214,5 +216,107 @@ pub const Pose = struct {
     pub fn applyRootMotion(self: *Pose, offset: zm.Vec) void {
         if (self.local_translations.len == 0) return;
         self.local_translations[0] = self.local_translations[0] + offset;
+    }
+};
+
+pub const PlayError = error{NoSuchClip};
+
+pub const AnimatorInitError = error{
+    // A clip targets a slot this skeleton does not have. Sampling it would
+    // fail on every frame it played, which is a per-frame error path for
+    // something an asset settled once.
+    ClipTargetOutOfRange,
+} || Allocator.Error;
+
+// One instance's playback over a skeleton, holding the pose it writes.
+//
+// The clips are borrowed rather than owned, and they are not part of the
+// template: a skin's clips arrive beside the skeleton rather than inside it,
+// and several instances of one skeleton may be driven by different sets.
+//
+// The cursor is here rather than being derived from time since the process
+// started. That is what gives a clip somewhere to restart from when playback
+// switches, and it is what keeps the accumulator small: wrapped to the clip's
+// span, it never grows large enough for an f32 to lose a frame's step.
+pub const Animator = struct {
+    pose: Pose,
+    clips: []const Animation,
+    // Elapsed since the active clip started, not a position inside it.
+    elapsed: f32,
+    // Null means nothing is playing: update returns immediately and an idle
+    // instance costs nothing per frame.
+    active_clip: ?u16,
+
+    // Every clip is measured against the skeleton once, here, which is what
+    // lets `update` sample without an error path. Sampling is refused only when
+    // the pose arrays are shorter than a clip's slot count, and the pose is
+    // exactly as wide as the template that this compares against.
+    pub fn init(
+        allocator: Allocator,
+        template: *const Template,
+        clips: []const Animation,
+    ) AnimatorInitError!Animator {
+        for (clips) |*clip| {
+            if (clip.slot_count > template.slotCount()) return error.ClipTargetOutOfRange;
+        }
+
+        var pose = try Pose.init(allocator, template);
+        // The bind locals have to reach the joint transforms before anything
+        // reads them, so an instance that never plays still poses correctly.
+        pose.evaluate();
+
+        return .{ .pose = pose, .clips = clips, .elapsed = 0.0, .active_clip = null };
+    }
+
+    pub fn deinit(self: *Animator, allocator: Allocator) void {
+        self.pose.deinit(allocator);
+        self.* = undefined;
+    }
+
+    // Restarts a clip from its beginning. The reset is what keeps a switch
+    // between clips deterministic: without it, slots the new clip does not
+    // target would keep whatever the previous one left in them.
+    pub fn play(self: *Animator, clip_index: u16) PlayError!void {
+        if (clip_index >= self.clips.len) return error.NoSuchClip;
+        self.pose.resetToBindPose();
+        self.pose.evaluate();
+        self.active_clip = clip_index;
+        self.elapsed = 0.0;
+    }
+
+    // Freezes the current pose. The last evaluated joint transforms stay valid.
+    pub fn stop(self: *Animator) void {
+        self.active_clip = null;
+    }
+
+    // Advances time, samples the active clip over the pose's locals and
+    // evaluates. Host work only: nothing here talks to a device.
+    pub fn update(self: *Animator, delta_time: f32) void {
+        const clip_index = self.active_clip orelse return;
+        const clip = &self.clips[clip_index];
+
+        self.elapsed += delta_time;
+        // Wrapping here bounds the accumulator rather than deciding playback:
+        // cursorAt maps whatever it receives onto the clip's window, and an f32
+        // that grows without bound loses the precision this needs.
+        const span = clip.loopSpan();
+        if (span > 0.0 and self.elapsed >= span) self.elapsed = @mod(self.elapsed, span);
+
+        // Init rejected every clip that could make this fail, so it cannot.
+        // Stopping rather than continuing keeps a mistake in that reasoning
+        // visible as a frozen pose instead of as a wrong one.
+        clip.sample(
+            clip.cursorAt(self.elapsed),
+            self.pose.local_translations,
+            self.pose.local_rotations,
+            self.pose.local_scales,
+        ) catch return;
+
+        self.pose.evaluate();
+    }
+
+    // What a skinning shader reads, in the vertex attribute's index space.
+    pub fn jointTransforms(self: *const Animator) []const zm.Mat {
+        return self.pose.joint_transforms;
     }
 };

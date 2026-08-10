@@ -51,9 +51,8 @@ fn build(allocator: std.mem.Allocator, target_slot: u32) !Built {
 
     const channels = try allocator.alloc(res.AnimationChannel, 1);
     channels[0] = .{
-        .track = .{ .translation = keys },
+        .track = .{ .translation = .{ .keys = keys } },
         .target_slot = target_slot,
-        .interpolation = .linear,
     };
 
     const clips = try allocator.alloc(res.Animation, 1);
