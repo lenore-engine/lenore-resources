@@ -124,6 +124,17 @@ pub const Pose = struct {
     local_rotations: []zm.Quat,
     local_scales: []zm.Vec,
     world_transforms: []zm.Mat,
+    // The transform above each root slot, starting as the template's and
+    // writable afterwards.
+    //
+    // Here rather than in the template because it is not always a constant. A
+    // skeleton can hang below a node the rigid hierarchy animates, and glTF
+    // 2.0, 3.7.3.2 keeps that node's transform out of the skinned mesh but not
+    // out of the joints: `BrainStem` hangs its skeleton under a node carrying
+    // 1309 keys of translation, rotation and scale. Whoever drives that node
+    // writes the product here each frame, and a skeleton whose chain really is
+    // static never touches it.
+    slot_prefix: []zm.Mat,
     // One per joint, in the vertex attribute's index space. This is what a
     // skinning shader reads, and it is uploaded as it stands: no transpose on
     // either side.
@@ -152,6 +163,9 @@ pub const Pose = struct {
         errdefer allocator.free(world_transforms);
         @memset(world_transforms, zm.identity());
 
+        const slot_prefix = try allocator.dupe(zm.Mat, template.slot_prefix);
+        errdefer allocator.free(slot_prefix);
+
         const joint_transforms = try allocator.alloc(zm.Mat, template.jointCount());
         @memset(joint_transforms, zm.identity());
 
@@ -161,6 +175,7 @@ pub const Pose = struct {
             .local_rotations = local_rotations,
             .local_scales = local_scales,
             .world_transforms = world_transforms,
+            .slot_prefix = slot_prefix,
             .joint_transforms = joint_transforms,
         };
     }
@@ -170,6 +185,7 @@ pub const Pose = struct {
         allocator.free(self.local_rotations);
         allocator.free(self.local_scales);
         allocator.free(self.world_transforms);
+        allocator.free(self.slot_prefix);
         allocator.free(self.joint_transforms);
         self.* = undefined;
     }
@@ -191,7 +207,7 @@ pub const Pose = struct {
                 self.local_scales[index],
             );
             self.world_transforms[index] = if (parent == hierarchy.no_parent)
-                zm.mul(local, template.slot_prefix[index])
+                zm.mul(local, self.slot_prefix[index])
             else
                 zm.mul(local, self.world_transforms[parent]);
         }
@@ -209,6 +225,14 @@ pub const Pose = struct {
         @memcpy(self.local_translations, self.template.bind_translations);
         @memcpy(self.local_rotations, self.template.bind_rotations);
         @memcpy(self.local_scales, self.template.bind_scales);
+    }
+
+    // The transform above one root slot, for whoever drives the node the
+    // skeleton hangs below. `static` is what the template baked, which is the
+    // chain between that node and this root, and `world` is where the node is
+    // this frame.
+    pub fn setRootPrefix(self: *Pose, slot: hierarchy.Slot, world: zm.Mat) void {
+        self.slot_prefix[slot] = zm.mul(self.template.slot_prefix[slot], world);
     }
 
     // Displaces the first slot, which is where a root motion track applies. A

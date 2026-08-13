@@ -18,6 +18,10 @@ fn apply(matrix: zm.Mat, point: [3]f32) [3]f32 {
     return .{ result[0], result[1], result[2] };
 }
 
+fn translationOf(matrix: zm.Mat) [3]f32 {
+    return .{ matrix[3][0], matrix[3][1], matrix[3][2] };
+}
+
 fn expectPoint(expected: [3]f32, actual: [3]f32) !void {
     for (expected, actual) |want, got| try testing.expectApproxEqAbs(want, got, tolerance);
 }
@@ -411,4 +415,44 @@ test "a clip targeting a slot the skeleton lacks is refused at construction" {
     defer freeClips(allocator, inside);
     var animator = try Animator.init(allocator, &template, inside);
     animator.deinit(allocator);
+}
+
+test "a root prefix composes with the baked chain, in that order" {
+    const allocator = testing.allocator;
+
+    // One root slot, offset four along y by the chain the template baked.
+    var template = try res.SkeletonTemplate.init(allocator, .{
+        .slot_parent = &.{res.no_parent},
+        .slot_prefix = &.{zm.translation(0, 4, 0)},
+        .bind_translations = &.{zm.f32x4(0, 0, 0, 1)},
+        .bind_rotations = &.{zm.qidentity()},
+        .bind_scales = &.{zm.f32x4(1, 1, 1, 1)},
+        .inverse_bind = &.{zm.identity()},
+        .joint_slot = &.{0},
+    });
+    defer template.deinit(allocator);
+
+    var pose = try res.SkeletonPose.init(allocator, &template);
+    defer pose.deinit(allocator);
+
+    // Until anybody drives it, the pose is the template's own chain.
+    pose.evaluate();
+    try expectPoint(.{ 0, 4, 0 }, translationOf(pose.world_transforms[0]));
+
+    // The carrier moved ten along x. The baked part is below it, so the four
+    // along y is carried by that translation rather than added after it: the
+    // other order puts the joint in the same place here and in the wrong one
+    // the moment the carrier rotates.
+    pose.setRootPrefix(0, zm.translation(10, 0, 0));
+    pose.evaluate();
+    try expectPoint(.{ 10, 4, 0 }, translationOf(pose.world_transforms[0]));
+
+    // And with a quarter turn about z, which is what tells the two orders
+    // apart: the baked offset turns with the carrier.
+    pose.setRootPrefix(0, zm.mul(zm.rotationZ(std.math.pi / 2.0), zm.translation(10, 0, 0)));
+    pose.evaluate();
+    // Four along y turns into four along -x before the carrier's ten along x
+    // applies, so the joint lands at six. Composed the other way round it would
+    // sit at (10, 4, 0), which is what makes this the test of the order.
+    try expectPoint(.{ 6, 0, 0 }, translationOf(pose.world_transforms[0]));
 }
