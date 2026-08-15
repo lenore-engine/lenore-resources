@@ -1,11 +1,13 @@
 const bounds = @import("bounds.zig");
 const clip = @import("animation/clip.zig");
+const draw2d = @import("draw2d.zig");
 const hierarchy = @import("animation/hierarchy.zig");
 const material = @import("material.zig");
 const morph_animation = @import("animation/morph.zig");
 const node_animation = @import("animation/node.zig");
 const sampler = @import("sampler.zig");
 const skeleton = @import("animation/skeleton.zig");
+const text = @import("text.zig");
 const trs = @import("trs.zig");
 const vertex = @import("vertex.zig");
 
@@ -14,6 +16,24 @@ pub const Vec3 = vertex.Vec3;
 pub const Vec4 = vertex.Vec4;
 pub const Vertex3D = vertex.Vertex3D;
 pub const VertexStreams = vertex.VertexStreams;
+
+// The two-dimensional draw list a UI produces and a renderer consumes.
+pub const Vertex2D = draw2d.Vertex2D;
+pub const DrawCommand = draw2d.DrawCommand;
+pub const DrawListStorage = draw2d.DrawListStorage;
+pub const DrawIndex = draw2d.DrawIndex;
+pub const ImageHandle = draw2d.ImageHandle;
+pub const PremultipliedColor = draw2d.PremultipliedColor;
+pub const Rect = draw2d.Rect;
+
+// Shaped text, which a shaper produces and a UI draws.
+pub const FontMetrics = text.FontMetrics;
+pub const GlyphPlacement = text.GlyphPlacement;
+pub const GlyphRun = text.GlyphRun;
+pub const ShapedGlyph = text.ShapedGlyph;
+pub const SubpixelBuckets = text.SubpixelBuckets;
+pub const SubpixelSplit = text.SubpixelSplit;
+pub const subpixelSplit = text.subpixelSplit;
 
 pub const Bounds = bounds.Bounds;
 pub const Aabb = bounds.Aabb;
