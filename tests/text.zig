@@ -157,7 +157,7 @@ test "four buckets divide a pixel at its quarters" {
 // rasterisation exists to remove.
 test "the base and the bucket together reconstruct the position" {
     for ([_]res.SubpixelBuckets{ .whole, .half, .quarter }) |buckets| {
-        const count: f32 = @floatFromInt(@intFromEnum(buckets));
+        const count: f32 = @floatFromInt(@backingInt(buckets));
         var step: f32 = 0;
         while (step < 400) : (step += 1) {
             const x = step * 0.317 - 60;
@@ -173,7 +173,7 @@ test "the base and the bucket together reconstruct the position" {
 // of the count would read the next glyph's placements.
 test "a bucket stays in range for positions no run would produce" {
     for ([_]res.SubpixelBuckets{ .whole, .half, .quarter }) |buckets| {
-        const count = @intFromEnum(buckets);
+        const count = @backingInt(buckets);
         for ([_]f32{
             0,
             -0.0,

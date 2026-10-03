@@ -116,7 +116,7 @@ pub const SubpixelBuckets = enum(u8) {
     quarter = 4,
 
     pub fn count(self: SubpixelBuckets) usize {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     // The largest count there is.
@@ -129,8 +129,8 @@ pub const SubpixelBuckets = enum(u8) {
     pub const most: SubpixelBuckets = .quarter;
 
     comptime {
-        for (@typeInfo(SubpixelBuckets).@"enum".fields) |field| {
-            std.debug.assert(field.value <= @intFromEnum(most));
+        for (@typeInfo(SubpixelBuckets).@"enum".field_values) |value| {
+            std.debug.assert(value <= @backingInt(most));
         }
     }
 };
@@ -162,7 +162,7 @@ pub const SubpixelSplit = struct {
 // The bucket is clamped regardless, so a position that got past that produces a
 // rectangle in the wrong place rather than an index out of range.
 pub fn subpixelSplit(x: f32, buckets: SubpixelBuckets) SubpixelSplit {
-    const count = @intFromEnum(buckets);
+    const count = @backingInt(buckets);
     const n: f32 = @floatFromInt(count);
     const biased = x + 0.5 / n;
     const base = @floor(biased);

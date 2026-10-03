@@ -45,8 +45,8 @@ pub const MaterialInfo = struct {
         };
 
         pub fn deinit(self: *TextureMaps, allocator: Allocator) void {
-            inline for (@typeInfo(TextureMaps).@"struct".fields) |field| {
-                if (@field(self, field.name).path) |path| allocator.free(path);
+            inline for (@typeInfo(TextureMaps).@"struct".field_names) |field_name| {
+                if (@field(self, field_name).path) |path| allocator.free(path);
             }
             self.* = undefined;
         }

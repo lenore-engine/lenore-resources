@@ -8,7 +8,7 @@ const MaterialInfo = res.MaterialInfo;
 // that every slot is reached. A forgotten one shows up as a leak, which is what
 // std.testing.allocator fails a test for.
 test "teardown frees the name and every texture path" {
-    const slot_names = @typeInfo(MaterialInfo.TextureMaps).@"struct".fields;
+    const slot_names = @typeInfo(MaterialInfo.TextureMaps).@"struct".field_names;
 
     var material: MaterialInfo = .{
         .name = try testing.allocator.dupe(u8, "brushed metal"),
@@ -16,9 +16,9 @@ test "teardown frees the name and every texture path" {
         .factors = .{},
         .rendering = .{},
     };
-    inline for (slot_names) |field| {
-        @field(material.textures, field.name).path =
-            try testing.allocator.dupe(u8, "assets/" ++ field.name ++ ".ktx2");
+    inline for (slot_names) |field_name| {
+        @field(material.textures, field_name).path =
+            try testing.allocator.dupe(u8, "assets/" ++ field_name ++ ".ktx2");
     }
 
     try testing.expectEqual(@as(usize, 5), slot_names.len);
