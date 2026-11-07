@@ -302,7 +302,7 @@ test "playing a clip advances the joint by the elapsed delta" {
 
     var animator = try Animator.init(allocator, &template, clips);
     defer animator.deinit(allocator);
-    try animator.play(0);
+    try animator.play(0, .loop);
 
     // Half a second of a two-second slide to x = 10 puts the root at 2.5, and
     // the child rides it. Three unequal steps rather than one, so an animator
@@ -324,13 +324,46 @@ test "the cursor wraps to the clip's span instead of growing" {
 
     var animator = try Animator.init(allocator, &template, clips);
     defer animator.deinit(allocator);
-    try animator.play(0);
+    try animator.play(0, .loop);
 
     // Five and a half spans. The pose is the half-span one, and the accumulator
     // is bounded rather than at 11 seconds.
     animator.update(11.0);
     try testing.expect(animator.elapsed < 2.0);
     try expectPoint(.{ 5, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+}
+
+test "a clip played once holds its last key and reports it finished" {
+    const allocator = testing.allocator;
+    const inverse_bind = [_]zm.Mat{zm.identity()};
+    var template = try Template.init(allocator, two_slot.init(&inverse_bind));
+    defer template.deinit(allocator);
+
+    const clips = try slideClip(allocator, 0);
+    defer freeClips(allocator, clips);
+
+    var animator = try Animator.init(allocator, &template, clips);
+    defer animator.deinit(allocator);
+    try animator.play(0, .once);
+
+    animator.update(1.5);
+    try testing.expect(!animator.finished());
+    try expectPoint(.{ 7.5, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+
+    // Past the two-second span: the slide's end, where a looping clip would be
+    // back at its start, and the accumulator stops at the span.
+    animator.update(0.75);
+    try testing.expect(animator.finished());
+    try testing.expectEqual(@as(f32, 2), animator.elapsed);
+    try expectPoint(.{ 10, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+
+    animator.update(5.0);
+    try expectPoint(.{ 10, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
+
+    // The same clip looping never finishes.
+    try animator.play(0, .loop);
+    animator.update(2.0);
+    try testing.expect(!animator.finished());
 }
 
 test "replaying restarts from the bind pose rather than from where it stopped" {
@@ -345,14 +378,14 @@ test "replaying restarts from the bind pose rather than from where it stopped" {
     var animator = try Animator.init(allocator, &template, clips);
     defer animator.deinit(allocator);
 
-    try animator.play(0);
+    try animator.play(0, .loop);
     animator.update(1.0);
     try expectPoint(.{ 5, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
 
     // Back to the bind pose, and the joint transforms say so before a single
     // frame is sampled. A restart that only reset the cursor would leave the
     // pose where the previous playback put it.
-    try animator.play(0);
+    try animator.play(0, .loop);
     try testing.expectEqual(@as(f32, 0), animator.elapsed);
     try expectPoint(.{ 1, 2, 0 }, apply(animator.jointTransforms()[0], .{ 0, 0, 0 }));
 }
@@ -369,7 +402,7 @@ test "stopping freezes the pose where it stands" {
     var animator = try Animator.init(allocator, &template, clips);
     defer animator.deinit(allocator);
 
-    try animator.play(0);
+    try animator.play(0, .loop);
     animator.update(1.0);
     animator.stop();
     animator.update(0.5);
@@ -389,7 +422,7 @@ test "a clip index the skin does not have is refused" {
     defer animator.deinit(allocator);
 
     // One clip exists, so index 1 is the first that does not.
-    try testing.expectError(error.NoSuchClip, animator.play(1));
+    try testing.expectError(error.NoSuchClip, animator.play(1, .loop));
     try testing.expectEqual(@as(?u16, null), animator.active_clip);
 }
 

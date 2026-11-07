@@ -265,11 +265,17 @@ pub const AnimatorInitError = error{
 pub const Animator = struct {
     pose: Pose,
     clips: []const Animation,
-    // Elapsed since the active clip started, not a position inside it.
+    // Elapsed since the active clip started, not a position inside it. Under
+    // `.once` it stops at the clip's span.
     elapsed: f32,
     // Null means nothing is playing: update returns immediately and an idle
     // instance costs nothing per frame.
     active_clip: ?u16,
+    mode: Mode,
+
+    // `loop` wraps to the clip's start, for a walk or an idle. `once` holds the
+    // last key, for a strike whose end the caller waits for (`finished`).
+    pub const Mode = enum { loop, once };
 
     // Every clip is measured against the skeleton once, here, which is what
     // lets `update` sample without an error path. Sampling is refused only when
@@ -289,7 +295,7 @@ pub const Animator = struct {
         // reads them, so an instance that never plays still poses correctly.
         pose.evaluate();
 
-        return .{ .pose = pose, .clips = clips, .elapsed = 0.0, .active_clip = null };
+        return .{ .pose = pose, .clips = clips, .elapsed = 0.0, .active_clip = null, .mode = .loop };
     }
 
     pub fn deinit(self: *Animator, allocator: Allocator) void {
@@ -300,12 +306,20 @@ pub const Animator = struct {
     // Restarts a clip from its beginning. The reset is what keeps a switch
     // between clips deterministic: without it, slots the new clip does not
     // target would keep whatever the previous one left in them.
-    pub fn play(self: *Animator, clip_index: u16) PlayError!void {
+    pub fn play(self: *Animator, clip_index: u16, mode: Mode) PlayError!void {
         if (clip_index >= self.clips.len) return error.NoSuchClip;
         self.pose.resetToBindPose();
         self.pose.evaluate();
         self.active_clip = clip_index;
+        self.mode = mode;
         self.elapsed = 0.0;
+    }
+
+    // Whether a clip started `.once` has reached its last key. A looping clip
+    // never finishes, and neither does a stopped animator.
+    pub fn finished(self: *const Animator) bool {
+        const clip_index = self.active_clip orelse return false;
+        return self.mode == .once and self.elapsed >= self.clips[clip_index].loopSpan();
     }
 
     // Freezes the current pose. The last evaluated joint transforms stay valid.
@@ -320,17 +334,29 @@ pub const Animator = struct {
         const clip = &self.clips[clip_index];
 
         self.elapsed += delta_time;
-        // Wrapping here bounds the accumulator rather than deciding playback:
-        // cursorAt maps whatever it receives onto the clip's window, and an f32
-        // that grows without bound loses the precision this needs.
         const span = clip.loopSpan();
-        if (span > 0.0 and self.elapsed >= span) self.elapsed = @mod(self.elapsed, span);
+        const time = switch (self.mode) {
+            // Wrapping here bounds the accumulator rather than deciding
+            // playback: cursorAt maps whatever it receives onto the clip's
+            // window, and an f32 that grows without bound loses the precision
+            // this needs.
+            .loop => looped: {
+                if (span > 0.0 and self.elapsed >= span) self.elapsed = @mod(self.elapsed, span);
+                break :looped clip.cursorAt(self.elapsed);
+            },
+            // Sampled on the clip's own timeline rather than through cursorAt,
+            // which carries the end of the span back to its start.
+            .once => held: {
+                self.elapsed = @min(self.elapsed, span);
+                break :held clip.start_time + self.elapsed;
+            },
+        };
 
         // Init rejected every clip that could make this fail, so it cannot.
         // Stopping rather than continuing keeps a mistake in that reasoning
         // visible as a frozen pose instead of as a wrong one.
         clip.sample(
-            clip.cursorAt(self.elapsed),
+            time,
             self.pose.local_translations,
             self.pose.local_rotations,
             self.pose.local_scales,
