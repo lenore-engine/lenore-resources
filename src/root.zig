@@ -6,6 +6,7 @@ const material = @import("material.zig");
 const morph_animation = @import("animation/morph.zig");
 const node_animation = @import("animation/node.zig");
 const sampler = @import("sampler.zig");
+const shelves = @import("shelves.zig");
 const skeleton = @import("animation/skeleton.zig");
 const text = @import("text.zig");
 const trs = @import("trs.zig");
@@ -34,6 +35,13 @@ pub const ShapedGlyph = text.ShapedGlyph;
 pub const SubpixelBuckets = text.SubpixelBuckets;
 pub const SubpixelSplit = text.SubpixelSplit;
 pub const subpixelSplit = text.subpixelSplit;
+
+// Room for pictures placed one at a time in one image, and what of it was
+// written since a caller last took it.
+pub const Shelves = shelves.Shelves;
+pub const ShelfError = shelves.Error;
+pub const Box = shelves.Box;
+pub const DirtyBox = shelves.Dirty;
 
 pub const Bounds = bounds.Bounds;
 pub const Aabb = bounds.Aabb;
