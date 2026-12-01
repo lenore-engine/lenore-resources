@@ -143,19 +143,17 @@ pub const Vertex2D = extern struct {
 // buffer with a matching width, and two declarations of one number is how they
 // come to disagree.
 //
-// **Wide enough that a list is never cut**, decided 2026-08-15. An index
-// addresses every vertex of the frame, so a draw's indices are absolute and no
-// draw carries a base to add to them.
+// **Wide enough that a list is never cut.** An index addresses every vertex of
+// the frame, so a draw's indices are absolute and no draw carries a base to add
+// to them.
 //
-// The narrow alternative was measured before it was dropped. Sixteen bits costs
-// 24 KiB less per frame in flight at the shipped capacity, which is 11% of the
-// draw list and 0.4% of what the glyph atlas and its staging already move; what
-// it buys back is a ceiling of 16 384 quads per frame, and a dense text view
-// reaches that order — a full screen of a code editor at interface size is
-// around ten thousand glyphs. Paying 0.4% to remove a ceiling that text can hit
-// is the trade, and the arithmetic that would otherwise cut a list into
-// segments was the most intricate the producer had, exercised by nothing but a
-// test that allocated three megabytes to reach the boundary.
+// Sixteen bits would cost 24 KiB less per frame in flight at the shipped
+// capacity, which is 11% of the draw list and 0.4% of what the glyph atlas and
+// its staging already move. It would also set a ceiling of 16 384 quads per
+// frame, and a dense text view reaches that order: a full screen of a code
+// editor at interface size is around ten thousand glyphs. Paying 0.4% to remove
+// a ceiling that text can hit is the trade, and it spares the producer the
+// arithmetic of cutting a list into segments.
 //
 // Not every width is available whatever the language admits. `VkIndexType`
 // carries `UINT16` and `UINT32` in core and `UINT8` behind a feature

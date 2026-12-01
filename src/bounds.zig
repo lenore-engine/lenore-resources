@@ -59,7 +59,7 @@ pub const Aabb = struct {
     //
     // A vertex whose position is not a number drops out of the result rather
     // than poisoning it: Zig's @min and @max return the operand that is not NaN,
-    // measured on 0.16. The box is therefore that of the finite vertices, which
+    // measured on 0.17.1. The box is therefore that of the finite vertices, which
     // is the useful answer, and a mesh whose positions are all NaN yields a box
     // of NaN because there is no finite one to report.
     pub fn compute(vertices: []const Vertex3D) Aabb {
